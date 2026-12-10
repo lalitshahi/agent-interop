@@ -28,7 +28,7 @@ describe('skills', () => {
   });
 
   it('only .claude/skills: fix moves it to canonical and links back, stray files included', () => {
-    const root = repo({ '.claude/skills/a/SKILL.md': SKILL, '.claude/skills/README.md': 'notes' });
+    const root = repo({ '.claude/skills/a/SKILL.md': SKILL, '.claude/skills/README.md': 'notes', '.codex/': '' });
     expect(at(check(root), '.claude/skills')[0]).toMatchObject({ kind: 'gap', detail: 'only Claude Code sees them' });
     expect(fix(root).exitCode).toBe(0);
     expect(isLink(root, '.claude/skills')).toBe(true);

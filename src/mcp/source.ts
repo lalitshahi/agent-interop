@@ -15,7 +15,15 @@ export interface Server {
   env?: Record<string, string>;
   url?: string;
   headers?: Record<string, string>;
+  /** Keys this tool does not carry over to other agents (cwd, timeout, ...). */
+  extraKeys: string[];
 }
+
+const KNOWN_KEYS = ['type', 'command', 'args', 'env', 'url', 'headers'];
+
+/** Why a server of kind 'other' cannot be copied. */
+export const unsupported = (s: Server): string =>
+  s.type !== undefined ? `type "${s.type}" is not supported` : s.url ? 'has a url but no "type"' : 'has no "command" or "url"';
 
 export interface Source {
   exists: boolean;
@@ -59,6 +67,7 @@ function normalise(name: string, raw: Json): Server {
     ...(env ? { env } : {}),
     ...(url !== undefined ? { url } : {}),
     ...(headers ? { headers } : {}),
+    extraKeys: Object.keys(raw).filter((k) => !KNOWN_KEYS.includes(k)),
   };
 }
 

@@ -67,6 +67,48 @@ export function linkState(p: string, target: string): LinkState {
   return 'real';
 }
 
+/** Files the operating system drops into folders; never worth a conflict. */
+export const JUNK = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
+
+export function isLink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Paths that show some coding agent is in use in a folder. */
+const AGENT_SIGNS = [
+  '.claude', 'CLAUDE.md', '.gemini', 'GEMINI.md', '.cursor', '.grok', '.codex', '.agents', '.copilot',
+  '.github/skills', '.github/copilot-instructions.md',
+];
+
+/** The folder itself, plus its parents up to the top of the git repository it sits in. */
+function scopeDirs(ctx: Ctx): string[] {
+  if (ctx.global) return [ctx.base];
+  const dirs: string[] = [];
+  let dir = path.resolve(ctx.base);
+  for (;;) {
+    dirs.push(dir);
+    if (lexists(path.join(dir, '.git'))) return dirs;
+    const parent = path.dirname(dir);
+    if (parent === dir) return [ctx.base];
+    dir = parent;
+  }
+}
+
+/**
+ * True when the folder (or the repository around it) shows an agent other than
+ * the one that owns the `own` paths. A lone agent has nothing to share with.
+ */
+export function othersInUse(ctx: Ctx, own: string[]): boolean {
+  if (ctx.all) return true;
+  return scopeDirs(ctx).some((dir) =>
+    AGENT_SIGNS.some((sign) => !own.includes(sign) && lexists(path.join(dir, ...sign.split('/')))),
+  );
+}
+
 /** Creates the link. Returns 'fallback' when the fallback file was written instead. */
 export function makeLink(
   ctx: Ctx,
@@ -128,8 +170,8 @@ export function sameTree(a: string, b: string): boolean {
     return false;
   }
   if (sa.isDirectory() && sb.isDirectory()) {
-    const ea = fs.readdirSync(a).sort();
-    const eb = fs.readdirSync(b).sort();
+    const ea = fs.readdirSync(a).filter((n) => !JUNK.has(n)).sort();
+    const eb = fs.readdirSync(b).filter((n) => !JUNK.has(n)).sort();
     if (ea.length !== eb.length || ea.some((name, i) => name !== eb[i])) return false;
     return ea.every((name) => sameTree(path.join(a, name), path.join(b, name)));
   }

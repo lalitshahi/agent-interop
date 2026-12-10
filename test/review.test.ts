@@ -80,7 +80,7 @@ describe('a failed link never leaves an agent worse off', () => {
   const failing = { symlink: () => { throw new Error('EPERM'); } };
 
   it('skills moved for a link that then fails are put back', () => {
-    const root = repo({ '.claude/skills/a/SKILL.md': 'a' });
+    const root = repo({ '.claude/skills/a/SKILL.md': 'a', '.codex/': '' });
     const before = snapshot(root);
     const r = fix(root, { platform: 'win32', ...failing });
     expect(snapshot(root)).toEqual(before);

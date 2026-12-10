@@ -1,5 +1,6 @@
-import { deepEqual, plural } from '../fsutil.js';
-import type { Finding } from '../types.js';
+import fs from 'node:fs';
+import { abs, deepEqual, isLink, plural } from '../fsutil.js';
+import type { Ctx, Finding } from '../types.js';
 import { isObject, type Json, type Rendered, type Server } from './source.js';
 
 export interface TargetSpec {
@@ -96,4 +97,24 @@ export function findingsFor(
     });
   }
   return findings;
+}
+
+/**
+ * A config file that is a link belongs to something else (a dotfiles folder,
+ * a shared file, even .mcp.json itself). Writing through it would change that
+ * other file, so it is reported and left alone.
+ */
+export function linkedConfig(ctx: Ctx, file: string): Finding[] | undefined {
+  const p = abs(ctx, file);
+  if (!isLink(p)) return undefined;
+  return [
+    {
+      section: 'mcp',
+      kind: 'note',
+      path: file,
+      status: 'link',
+      detail: `links to ${fs.readlinkSync(p)}; not checked or changed`,
+      actions: [],
+    },
+  ];
 }

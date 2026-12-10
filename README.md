@@ -58,14 +58,20 @@ plain check usable in CI.
 **Skills.** `.agents/skills` is the one real folder. `.claude/skills` (and
 `.github/skills` when the repo uses Copilot) become links to it. If your
 skills currently live in `.claude/skills`, they are moved to
-`.agents/skills` and linked back.
+`.agents/skills` and linked back. Gemini CLI and Cursor (Grok Build) read
+`.agents/skills` themselves, so skills found in `.gemini/skills` or
+`.cursor/skills` are moved there and no link is left behind. If your
+skills are already linked one by one, that style is kept and only the
+missing links are added. Skills that only one agent uses, in a folder
+that shows no other agent, are a note and are left where they are.
 
 **Instruction files.** `AGENTS.md` is the one real file. A lone `CLAUDE.md`
 is only renamed to `AGENTS.md` when the folder shows another agent in use;
 otherwise it is a note, not a gap. Claude Code reads
-it directly when there is no `CLAUDE.md`. A `CLAUDE.md` that contains a
-line `@AGENTS.md` is treated as linked, so Claude-only notes can stay in
-it. `GEMINI.md` is linked to `AGENTS.md` when the repo uses Gemini CLI.
+it directly when there is no `CLAUDE.md`. A `CLAUDE.md` that mentions
+`@AGENTS.md` (outside code blocks) is treated as linked, so Claude-only
+notes can stay in it. `.claude/CLAUDE.md` is handled the same way. An
+empty file on either side is replaced rather than reported as a conflict. `GEMINI.md` is linked to `AGENTS.md` when the repo uses Gemini CLI.
 
 **MCP servers.** These are copied, because every agent uses a different
 format. `.mcp.json` is the source of truth. Its servers are written into
@@ -82,6 +88,10 @@ equivalent. Only agents the repo already uses get a file, unless you pass
   servers that are not in `.mcp.json` are left as they are.
 - **Remove servers.** Deleting a server from `.mcp.json` does not delete
   it elsewhere; the report lists it as `extra` so you can.
+- **Write through a link.** A config file that is a link (to a dotfiles
+  folder, a shared file, or `.mcp.json` itself) is reported and left alone.
+- **Carry over settings it does not know.** `cwd`, `timeout` and similar
+  keys stay in `.mcp.json`; the report says which.
 - **Write to your home-folder MCP config.** `~/.claude.json` also holds
   app state.
 
@@ -90,7 +100,11 @@ is rewritten from it. Use `--dry-run` first if you are unsure.
 
 ## Limits
 
-- It checks the folder you run it in. In a monorepo, run it per package.
+- It checks the folder you run it in. In a monorepo, run it per package;
+  it looks up to the top of the repository only to see which agents are
+  in use.
+- `.DS_Store` and similar system files are ignored when comparing skills
+  and are not moved.
 - `--dry-run` describes each change against the folder as it is now. In
   the rare case where two agent folders both need merging, the real run
   handles the second one after the first and may report a conflict the

@@ -18,6 +18,9 @@ function scanSource(ctx: Ctx): Finding[] {
     if (server.kind === 'other' && server.url && !server.type) {
       findings.push({ ...base, kind: 'note', status: 'check', detail: `${server.name}: has a url but no "type", so Claude Code treats it as stdio` });
     }
+    if (server.kind !== 'other' && server.extraKeys.length > 0) {
+      findings.push({ ...base, kind: 'note', status: 'not copied', detail: `${server.name}: ${server.extraKeys.join(', ')} stay in .mcp.json only` });
+    }
   }
   return findings;
 }

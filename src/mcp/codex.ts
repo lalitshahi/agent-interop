@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import { parse, stringify } from 'smol-toml';
 import { abs, deepEqual, lexists, plural, splitBom } from '../fsutil.js';
 import type { Ctx, Finding, Unit } from '../types.js';
-import { compare, findingsFor, type TargetSpec } from './compare.js';
-import { hasRef, isObject, readSource, type Json, type Rendered, type Server } from './source.js';
+import { compare, findingsFor, linkedConfig, type TargetSpec } from './compare.js';
+import { hasRef, isObject, readSource, unsupported as whyUnsupported, type Json, type Rendered, type Server } from './source.js';
 
 const NAME = '[A-Za-z_][A-Za-z0-9_]*';
 const WHOLE_REF = new RegExp(`^\\$\\{(${NAME})\\}$`);
@@ -15,7 +15,7 @@ const BEARER_REF = new RegExp(`^Bearer \\$\\{(${NAME})\\}$`);
  */
 function render(s: Server): Rendered {
   if (s.kind === 'other' || s.kind === 'sse') {
-    return { skip: `type "${s.type ?? 'unknown'}" is not supported by Codex (stdio and HTTP only)` };
+    return { skip: s.kind === 'sse' ? 'type "sse" is not supported by Codex (stdio and HTTP only)' : whyUnsupported(s) };
   }
   const unsupported = { skip: 'uses a ${NAME} reference Codex cannot express' };
   if (s.kind === 'stdio') {
@@ -130,6 +130,9 @@ function scanCodex(ctx: Ctx): Finding[] {
   const unreadable = (detail: string): Finding[] => [
     { ...base, kind: 'error', status: 'unreadable', detail: `${detail}; left untouched`, actions: [] },
   ];
+
+  const linked = linkedConfig(ctx, CODEX.file);
+  if (linked) return linked;
 
   const fileExists = lexists(file);
   const { bom, body: text } = splitBom(fileExists ? fs.readFileSync(file, 'utf8') : '');

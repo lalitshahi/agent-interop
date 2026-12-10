@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { parse } from 'jsonc-parser';
-import { abs, isFile, lexists, linkState, samePlace, sameTree } from './fsutil.js';
+import { abs, isFile, lexists, linkState, othersInUse, samePlace, sameTree } from './fsutil.js';
 import type { Action, Ctx, Finding, Unit } from './types.js';
 
 export const CANONICAL_INSTRUCTIONS = 'AGENTS.md';
@@ -20,18 +20,18 @@ interface InstructionFile {
   own: string[];
 }
 
-/** Paths that show some agent is in use, beyond the instruction files themselves. */
-const AGENT_SIGNS = ['.claude', 'CLAUDE.md', '.gemini', 'GEMINI.md', '.cursor', '.codex', '.agents', '.github/skills', '.github/copilot-instructions.md'];
+/** Text with fenced code blocks and inline code removed: an @import there does not count. */
+const prose = (text: string): string => text.replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, '').replace(/`[^`\n]*`/g, '');
 
-/** True when the folder shows an agent other than the one that owns `spec`. */
-const othersInUse = (ctx: Ctx, spec: InstructionFile): boolean =>
-  ctx.all || AGENT_SIGNS.some((p) => !spec.own.includes(p) && lexists(abs(ctx, p)));
+/** A regex for an `@path` mention of AGENTS.md, as Claude Code imports them. */
+const importOf = (rel: string): RegExp =>
+  new RegExp(`(?:^|[\\s(])@(?:\\./)?${rel.replace(/[.\\/]/g, '\\$&')}(?=$|[\\s.,;:)])`, 'm');
 
 const CLAUDE: InstructionFile = {
   agent: 'Claude Code',
   file: 'CLAUDE.md',
   fallback: '@AGENTS.md\n',
-  importLine: /^@(?:\.\/)?AGENTS\.md[ \t]*$/m,
+  importLine: importOf('AGENTS.md'),
   readsCanonical: 'Claude Code 2.1.277+ reads AGENTS.md itself',
   conflictAdvice:
     'differs from AGENTS.md, so Claude Code ignores AGENTS.md. Merge them, or add a line "@AGENTS.md" to CLAUDE.md',
@@ -49,9 +49,22 @@ const read = (p: string): string => fs.readFileSync(p, 'utf8');
 
 function scanCanonical(ctx: Ctx): Finding[] {
   if (!isFile(abs(ctx, CANONICAL_INSTRUCTIONS))) return [];
-  return [
+  const findings: Finding[] = [
     { section: 'instructions', kind: 'ok', path: CANONICAL_INSTRUCTIONS, status: 'found', detail: CANONICAL_READERS, actions: [] },
   ];
+  // macOS and Windows ignore case; Linux, where teammates and CI may run, does not.
+  const actual = fs.readdirSync(ctx.base).find((n) => n.toLowerCase() === CANONICAL_INSTRUCTIONS.toLowerCase());
+  if (actual !== undefined && actual !== CANONICAL_INSTRUCTIONS) {
+    findings.push({
+      section: 'instructions',
+      kind: 'note',
+      path: actual,
+      status: 'check name',
+      detail: `agents look for ${CANONICAL_INSTRUCTIONS} in capitals; on Linux this file is not found`,
+      actions: [],
+    });
+  }
+  return findings;
 }
 
 function scanFile(ctx: Ctx, spec: InstructionFile): Finding[] {
@@ -107,12 +120,42 @@ function scanFile(ctx: Ctx, spec: InstructionFile): Finding[] {
   if (!isFile(f)) {
     return [{ ...base, kind: 'error', status: 'not a file', detail: 'expected an instruction file', actions: [] }];
   }
+  const blank = (p: string): boolean => read(p).trim() === '';
+  if (canonicalExists && !samePlace(f, a)) {
+    // An empty file on either side holds nothing to merge.
+    if (blank(f)) {
+      return [
+        {
+          ...base,
+          kind: 'gap',
+          status: 'empty',
+          detail: `${spec.agent} reads this empty file instead of ${CANONICAL_INSTRUCTIONS}`,
+          actions: [{ type: 'remove', path: spec.file, why: 'empty file' }, link],
+        },
+      ];
+    }
+    if (blank(a) && !fs.lstatSync(a).isSymbolicLink()) {
+      return [
+        {
+          ...base,
+          kind: 'gap',
+          status: 'found',
+          detail: `${CANONICAL_INSTRUCTIONS} is empty; only ${spec.agent} has instructions`,
+          actions: [
+            { type: 'remove', path: CANONICAL_INSTRUCTIONS, why: 'empty file' },
+            { type: 'move', from: spec.file, to: CANONICAL_INSTRUCTIONS },
+            link,
+          ],
+        },
+      ];
+    }
+  }
   if (!canonicalExists) {
     if (lexists(a)) {
       return [{ ...base, kind: 'error', status: 'blocked', detail: `${CANONICAL_INSTRUCTIONS} exists but is not a file`, actions: [] }];
     }
     // With no other agent in sight, a lone instruction file is not a problem to fix.
-    if (!othersInUse(ctx, spec)) {
+    if (!othersInUse(ctx, spec.own)) {
       return [{ ...base, kind: 'note', status: 'found', detail: `only ${spec.agent} reads it; fine if that is the only agent you use`, actions: [] }];
     }
     return [
@@ -129,7 +172,7 @@ function scanFile(ctx: Ctx, spec: InstructionFile): Finding[] {
   if (samePlace(f, a)) {
     return [{ ...base, kind: 'ok', status: 'shared', detail: `same file as ${CANONICAL_INSTRUCTIONS}, through a link`, actions: [] }];
   }
-  if (spec.importLine?.test(read(f))) {
+  if (spec.importLine?.test(prose(read(f)))) {
     return [{ ...base, kind: 'ok', status: 'imports AGENTS.md', detail: `${spec.agent} sees the same instructions`, actions: [] }];
   }
   if (sameTree(f, a)) {
@@ -146,25 +189,18 @@ function scanFile(ctx: Ctx, spec: InstructionFile): Finding[] {
   return [{ ...base, kind: 'conflict', status: 'conflict', detail: spec.conflictAdvice, actions: [] }];
 }
 
+const CLAUDE_INNER: InstructionFile = {
+  ...CLAUDE,
+  file: '.claude/CLAUDE.md',
+  fallback: '@../AGENTS.md\n',
+  importLine: importOf('../AGENTS.md'),
+  conflictAdvice: 'Claude Code reads this file and ignores AGENTS.md. Merge them, or add a line "@../AGENTS.md" to it',
+};
+
 /** Claude Code also accepts .claude/CLAUDE.md; handled when there is no root CLAUDE.md. */
 function scanClaude(ctx: Ctx): Finding[] {
-  const alt = '.claude/CLAUDE.md';
-  if (lexists(abs(ctx, CLAUDE.file)) || !isFile(abs(ctx, alt))) return scanFile(ctx, CLAUDE);
-  const base = { section: 'instructions' as const, path: alt, actions: [] };
-  if (/^@\.\.\/AGENTS\.md[ \t]*$/m.test(read(abs(ctx, alt)))) {
-    return [{ ...base, kind: 'ok', status: 'imports AGENTS.md', detail: 'Claude Code sees the same instructions' }];
-  }
-  if (isFile(abs(ctx, CANONICAL_INSTRUCTIONS))) {
-    return [
-      {
-        ...base,
-        kind: 'conflict',
-        status: 'conflict',
-        detail: 'Claude Code reads this file and ignores AGENTS.md. Add a line "@../AGENTS.md" to it',
-      },
-    ];
-  }
-  return [{ ...base, kind: 'note', status: 'found', detail: 'only Claude Code reads it' }];
+  const inner = lexists(abs(ctx, CLAUDE_INNER.file)) && !lexists(abs(ctx, CLAUDE.file));
+  return scanFile(ctx, inner ? CLAUDE_INNER : CLAUDE);
 }
 
 function geminiListsCanonical(ctx: Ctx): boolean {

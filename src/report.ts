@@ -39,7 +39,17 @@ export function renderText(result: Result, opts: RenderOptions): string {
   const out: string[] = [];
 
   if (result.done.length > 0) {
-    for (const d of result.done) out.push(`  ${d.text}`);
+    // A folder of 200 skills should not print 200 lines.
+    const moves = result.done.filter((d) => d.action.type === 'move');
+    const hidden = new Set(moves.length > 12 ? moves.slice(8) : []);
+    let noted = false;
+    for (const d of result.done) {
+      if (!hidden.has(d)) out.push(`  ${d.text}`);
+      else if (!noted) {
+        out.push(`  ...      and ${hidden.size} more moved the same way`);
+        noted = true;
+      }
+    }
     out.push('');
   }
 

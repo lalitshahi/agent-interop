@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { applyEdits, modify } from 'jsonc-parser';
 import { abs, deepEqual, lexists, plural, splitBom } from '../fsutil.js';
 import type { Ctx, Finding, Unit } from '../types.js';
-import { compare, findingsFor } from './compare.js';
+import { compare, findingsFor, linkedConfig } from './compare.js';
 import {
   REF,
   hasDefaultRef,
@@ -10,6 +10,7 @@ import {
   parseJsonc,
   readSource,
   strings,
+  unsupported,
   type Json,
   type Rendered,
   type Server,
@@ -40,7 +41,7 @@ export const CURSOR: JsonTarget = {
   managed: ['command', 'args', 'env', 'url', 'headers'],
   transportKeys: ['type'],
   render(s) {
-    if (s.kind === 'other') return { skip: `type "${s.type ?? 'unknown'}" is not supported` };
+    if (s.kind === 'other') return { skip: unsupported(s) };
     if (strings(s).some(hasDefaultRef)) return { skip: 'uses a ${NAME:-default} value, which Cursor cannot express' };
     const t = (v: string) => v.replace(REF, (_m, name: string) => `\${env:${name}}`);
     if (s.kind === 'stdio') {
@@ -60,7 +61,7 @@ export const GEMINI: JsonTarget = {
   marker: '.gemini',
   managed: ['command', 'args', 'env', 'url', 'httpUrl', 'headers'],
   render(s) {
-    if (s.kind === 'other') return { skip: `type "${s.type ?? 'unknown'}" is not supported` };
+    if (s.kind === 'other') return { skip: unsupported(s) };
     if (s.kind === 'stdio') return { entry: compact({ command: s.command, args: s.args, env: s.env }) };
     return { entry: compact({ [s.kind === 'http' ? 'httpUrl' : 'url']: s.url, headers: s.headers }) };
   },
@@ -75,6 +76,9 @@ function scanTarget(ctx: Ctx, target: JsonTarget): Finding[] {
   if (source.error) return [];
   const file = abs(ctx, target.file);
   const base = { section: 'mcp' as const, path: target.file };
+
+  const linked = linkedConfig(ctx, target.file);
+  if (linked) return linked;
 
   let text = '';
   let bom = '';

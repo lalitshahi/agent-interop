@@ -129,26 +129,37 @@ export function run(ctx: Ctx, opts: { fix: boolean; dryRun: boolean }): Result {
   const done: Done[] = [];
   const failures: Finding[] = [];
   // Each unit is scanned right before its actions run, so later units see earlier changes.
-  for (const unit of units(ctx)) {
-    for (const finding of safeScan(unit, ctx)) {
-      const completed: Done[] = [];
-      for (const action of finding.actions) {
-        try {
-          completed.push({ action, text: execute(action, ctx) });
-        } catch (err) {
-          const undone = rollBack(completed, ctx);
-          failures.push({
-            ...finding,
-            kind: 'error',
-            status: 'fix failed',
-            detail: `${(err as Error).message}${undone ? '; moved files were put back' : ''}`,
-            actions: [],
-          });
-          break;
+  // A second pass lets earlier units react to what later ones did (for example
+  // linking .claude/skills once another agent's skills created .agents/skills).
+  const tried = new Set<string>();
+  for (let pass = 0; pass < 3; pass++) {
+    const before = done.length;
+    for (const unit of units(ctx)) {
+      for (const finding of safeScan(unit, ctx)) {
+        // Never repeat a step: if it did not stick the first time, it will not now.
+        const keys = finding.actions.map((a) => JSON.stringify(a));
+        if (keys.length > 0 && keys.every((k) => tried.has(k))) continue;
+        keys.forEach((k) => tried.add(k));
+        const completed: Done[] = [];
+        for (const action of finding.actions) {
+          try {
+            completed.push({ action, text: execute(action, ctx) });
+          } catch (err) {
+            const undone = rollBack(completed, ctx);
+            failures.push({
+              ...finding,
+              kind: 'error',
+              status: 'fix failed',
+              detail: `${(err as Error).message}${undone ? '; moved files were put back' : ''}`,
+              actions: [],
+            });
+            break;
+          }
         }
+        done.push(...completed);
       }
-      done.push(...completed);
     }
+    if (done.length === before || failures.length > 0) break;
   }
   const findings = [...scanAll(ctx), ...failures];
   return { findings, done, exitCode: exitCode(findings) };
