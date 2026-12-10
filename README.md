@@ -132,4 +132,4 @@ npm test
 npm run build
 ```
 
-MIT licence.
+See [CHANGELOG.md](CHANGELOG.md). MIT licence.

@@ -2,6 +2,15 @@
   "name": "agent-interop",
   "version": "0.1.0",
   "description": "See which coding agents can see your skills, instructions and MCP servers, and close the gaps.",
+  "author": "Lalit Shahi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lalitshahi/agent-interop.git"
+  },
+  "homepage": "https://github.com/lalitshahi/agent-interop#readme",
+  "bugs": {
+    "url": "https://github.com/lalitshahi/agent-interop/issues"
+  },
   "type": "module",
   "bin": {
     "agent-interop": "dist/cli.js"
@@ -9,13 +18,14 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "CHANGELOG.md"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build && npm test"
@@ -30,7 +40,10 @@
     "codex",
     "cursor",
     "gemini-cli",
-    "copilot"
+    "copilot",
+    "grok-build",
+    "agent-skills",
+    "cli"
   ],
   "license": "MIT",
   "dependencies": {
