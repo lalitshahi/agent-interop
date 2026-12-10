@@ -1,0 +1,122 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { abs, lexists, makeLink, movePath } from './fsutil.js';
+import { instructionUnits } from './instructions.js';
+import { homeMcpUnit, mcpUnits } from './mcp/index.js';
+import { skillsUnits } from './skills.js';
+import type { Action, Ctx, Finding, Unit } from './types.js';
+
+export interface Done {
+  action: Action;
+  /** What happened, or what would happen in a dry run. */
+  text: string;
+}
+
+export interface Result {
+  findings: Finding[];
+  done: Done[];
+  exitCode: 0 | 1 | 2;
+}
+
+export function units(ctx: Ctx): Unit[] {
+  return ctx.global ? [...skillsUnits(ctx), homeMcpUnit] : [...skillsUnits(ctx), ...instructionUnits(ctx), ...mcpUnits(ctx)];
+}
+
+function safeScan(unit: Unit, ctx: Ctx): Finding[] {
+  try {
+    return unit.scan(ctx);
+  } catch (err) {
+    const [section, name] = unit.id.split(':');
+    return [
+      {
+        section: section as Finding['section'],
+        kind: 'error',
+        path: name ?? unit.id,
+        status: 'failed',
+        detail: (err as Error).message,
+        actions: [],
+      },
+    ];
+  }
+}
+
+export const scanAll = (ctx: Ctx): Finding[] => units(ctx).flatMap((u) => safeScan(u, ctx));
+
+function describe(action: Action, verbs: Record<Action['type'] | 'fallback', string>, usedFallback = false): string {
+  switch (action.type) {
+    case 'link':
+      return usedFallback
+        ? `${verbs.fallback}  ${action.path} (imports ${action.target})`
+        : `${verbs.link}  ${action.path} -> ${action.target}`;
+    case 'move':
+      return `${verbs.move}  ${action.from} -> ${action.to}`;
+    case 'remove':
+      return `${verbs.remove}  ${action.path} (${action.why})`;
+    case 'write':
+      return `${verbs.write}  ${action.path} (${action.summary})`;
+  }
+}
+
+const PAST = { link: 'linked ', move: 'moved  ', remove: 'removed', write: 'wrote  ', fallback: 'wrote  ' };
+const FUTURE = { link: 'would link  ', move: 'would move  ', remove: 'would remove', write: 'would write ', fallback: 'would write ' };
+
+function execute(action: Action, ctx: Ctx): string {
+  switch (action.type) {
+    case 'link': {
+      const how = makeLink(ctx, abs(ctx, action.path), abs(ctx, action.target), action.dir, action.fallback);
+      return describe(action, PAST, how === 'fallback');
+    }
+    case 'move':
+      movePath(abs(ctx, action.from), abs(ctx, action.to));
+      break;
+    case 'remove': {
+      const p = abs(ctx, action.path);
+      const st = fs.lstatSync(p);
+      if (st.isDirectory() && !action.recursive) fs.rmdirSync(p);
+      else if (st.isDirectory()) fs.rmSync(p, { recursive: true });
+      else fs.unlinkSync(p);
+      break;
+    }
+    case 'write': {
+      const p = abs(ctx, action.path);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, action.content);
+      break;
+    }
+  }
+  return describe(action, PAST);
+}
+
+function exitCode(findings: Finding[]): 0 | 1 | 2 {
+  if (findings.some((f) => f.kind === 'conflict' || f.kind === 'error')) return 2;
+  return findings.some((f) => f.kind === 'gap') ? 1 : 0;
+}
+
+export function run(ctx: Ctx, opts: { fix: boolean; dryRun: boolean }): Result {
+  if (!lexists(ctx.base)) throw new Error(`${ctx.base} does not exist`);
+  if (opts.dryRun || !opts.fix) {
+    const findings = scanAll(ctx);
+    const done = opts.dryRun
+      ? findings.flatMap((f) => f.actions.map((action) => ({ action, text: describe(action, FUTURE) })))
+      : [];
+    return { findings, done, exitCode: exitCode(findings) };
+  }
+
+  const done: Done[] = [];
+  const failures: Finding[] = [];
+  // Each unit is scanned right before its actions run, so later units see earlier changes.
+  for (const unit of units(ctx)) {
+    for (const finding of safeScan(unit, ctx)) {
+      for (const action of finding.actions) {
+        try {
+          done.push({ action, text: execute(action, ctx) });
+        } catch (err) {
+          failures.push({ ...finding, kind: 'error', status: 'fix failed', detail: (err as Error).message, actions: [] });
+          break;
+        }
+      }
+    }
+  }
+  const findings = [...scanAll(ctx), ...failures];
+  return { findings, done, exitCode: exitCode(findings) };
+}

@@ -1,0 +1,137 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Ctx } from './types.js';
+
+export type LinkState = 'missing' | 'linked' | 'broken' | 'real';
+
+export const abs = (ctx: Ctx, rel: string): string => path.join(ctx.base, ...rel.split('/'));
+
+export function lexists(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isDir(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * How `p` relates to `target`.
+ * - linked: a symlink or junction that resolves to target
+ * - broken: a link that points elsewhere or nowhere, or the small text stub
+ *   git leaves when it checks out a symlink without symlink support
+ * - real: an ordinary file or folder
+ */
+export function linkState(p: string, target: string): LinkState {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(p);
+  } catch {
+    return 'missing';
+  }
+  if (st.isSymbolicLink()) {
+    try {
+      return fs.realpathSync(p) === fs.realpathSync(target) ? 'linked' : 'broken';
+    } catch {
+      return 'broken';
+    }
+  }
+  if (st.isFile() && st.size > 0 && st.size < 1024) {
+    const text = fs.readFileSync(p, 'utf8').trim();
+    const rel = path.relative(path.dirname(p), target).split(path.sep).join('/');
+    if (text === rel || text === `./${rel}`) return 'broken';
+  }
+  return 'real';
+}
+
+/** Creates the link. Returns 'fallback' when the fallback file was written instead. */
+export function makeLink(
+  ctx: Ctx,
+  p: string,
+  target: string,
+  dir: boolean,
+  fallback?: string,
+): 'link' | 'fallback' {
+  const symlink = ctx.symlink ?? fs.symlinkSync;
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  if (dir && ctx.platform === 'win32') {
+    // Junctions need no admin rights, but must be absolute.
+    symlink(target, p, 'junction');
+    return 'link';
+  }
+  const rel = path.relative(path.dirname(p), target);
+  try {
+    symlink(rel, p, dir ? 'dir' : 'file');
+    return 'link';
+  } catch (err) {
+    if (fallback === undefined) throw err;
+    fs.writeFileSync(p, fallback);
+    return 'fallback';
+  }
+}
+
+/** True when two files, or two folder trees, have identical contents. */
+export function sameTree(a: string, b: string): boolean {
+  let sa: fs.Stats;
+  let sb: fs.Stats;
+  try {
+    sa = fs.statSync(a);
+    sb = fs.statSync(b);
+  } catch {
+    return false;
+  }
+  if (sa.isDirectory() && sb.isDirectory()) {
+    const ea = fs.readdirSync(a).sort();
+    const eb = fs.readdirSync(b).sort();
+    if (ea.length !== eb.length || ea.some((name, i) => name !== eb[i])) return false;
+    return ea.every((name) => sameTree(path.join(a, name), path.join(b, name)));
+  }
+  if (sa.isFile() && sb.isFile()) {
+    return sa.size === sb.size && fs.readFileSync(a).equals(fs.readFileSync(b));
+  }
+  return false;
+}
+
+export function movePath(from: string, to: string): void {
+  if (lexists(to)) throw new Error(`${to} already exists`);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  try {
+    fs.renameSync(from, to);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+    fs.rmSync(from, { recursive: true });
+  }
+}
+
+export function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
+  }
+  const oa = a as Record<string, unknown>;
+  const ob = b as Record<string, unknown>;
+  const ka = Object.keys(oa).filter((k) => oa[k] !== undefined);
+  const kb = Object.keys(ob).filter((k) => ob[k] !== undefined);
+  return ka.length === kb.length && ka.every((k) => deepEqual(oa[k], ob[k]));
+}
+
+export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;

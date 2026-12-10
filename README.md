@@ -1,0 +1,111 @@
+# agent-interop
+
+See which coding agents can see your skills, instruction files and MCP
+servers, and close the gaps.
+
+Every agent reads its own folder. Claude Code reads `.claude/skills`, most
+others read `.agents/skills`, Gemini CLI wants `GEMINI.md`, and each one
+keeps MCP servers in a different file. `agent-interop` shows you the
+result in one screen and fixes it on request.
+
+```
+$ npx agent-interop
+
+Skills
+  ✓ .agents/skills         3 skills    Codex, Cursor, Gemini CLI
+  ✗ .claude/skills         missing     Claude Code sees 0 of 3 skills
+
+Instructions
+  ✓ AGENTS.md              found       Codex, Cursor, VS Code Copilot
+  ✓ CLAUDE.md              not needed  Claude Code 2.1.277+ reads AGENTS.md itself
+  ✗ GEMINI.md              missing     Gemini CLI sees no instructions
+
+MCP servers
+  ✓ .mcp.json              2 servers   Claude Code
+  ✗ .cursor/mcp.json       missing     Cursor sees 0 of 2
+  ✗ .codex/config.toml     0 servers   Codex sees 0 of 2
+
+4 gaps. Run with --fix to close the gaps.
+```
+
+```
+$ npx agent-interop --fix
+
+  linked   .claude/skills -> .agents/skills
+  linked   GEMINI.md -> AGENTS.md
+  wrote    .cursor/mcp.json (github, docs from .mcp.json)
+  wrote    .codex/config.toml (github, docs from .mcp.json)
+```
+
+No config file, no install. Requires Node 20 or later.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| (none) | Report only. Changes nothing. |
+| `--fix` | Close the gaps. |
+| `--dry-run` | Show what `--fix` would do. |
+| `--global` | Check your home folder instead (skills only; MCP is reported, never changed). |
+| `--all` | Include agents the folder shows no sign of using. |
+| `--json` | Machine-readable output. |
+
+Exit codes: `0` no gaps, `1` gaps, `2` conflicts or errors. That makes the
+plain check usable in CI.
+
+## What `--fix` does
+
+**Skills.** `.agents/skills` is the one real folder. `.claude/skills` (and
+`.github/skills` when the repo uses Copilot) become links to it. If your
+skills currently live in `.claude/skills`, they are moved to
+`.agents/skills` and linked back.
+
+**Instruction files.** `AGENTS.md` is the one real file. Claude Code reads
+it directly when there is no `CLAUDE.md`. A `CLAUDE.md` that contains a
+line `@AGENTS.md` is treated as linked, so Claude-only notes can stay in
+it. `GEMINI.md` is linked to `AGENTS.md` when the repo uses Gemini CLI.
+
+**MCP servers.** These are copied, because every agent uses a different
+format. `.mcp.json` is the source of truth. Its servers are written into
+`.cursor/mcp.json`, `.codex/config.toml` and `.gemini/settings.json`,
+translating environment-variable references where the agent has an
+equivalent. Only agents the repo already uses get a file, unless you pass
+`--all`.
+
+## What it will not do
+
+- **Overwrite skills or instructions.** If two places hold different
+  content under the same name, it reports a conflict and stops.
+- **Touch anything else in a config file.** Other settings, comments and
+  servers that are not in `.mcp.json` are left as they are.
+- **Remove servers.** Deleting a server from `.mcp.json` does not delete
+  it elsewhere; the report lists it as `extra` so you can.
+- **Write to your home-folder MCP config.** `~/.claude.json` also holds
+  app state.
+
+For MCP, `.mcp.json` wins: a server that differs in another agent's file
+is rewritten from it. Use `--dry-run` first if you are unsure.
+
+## Limits
+
+- It checks the folder you run it in. In a monorepo, run it per package.
+- VS Code reads the same `.mcp.json` behind an experimental setting, so
+  its MCP config is reported, not written.
+- A server that uses a reference an agent cannot express (for example
+  `${PORT:-3000}` for Cursor, or `${VAR}` inside a command for Codex) is
+  skipped for that agent and listed.
+- Windows: folders are linked with junctions, which are local to your
+  machine, so run `--fix` after cloning. This path is covered by tests
+  but has not been run on a real Windows machine yet.
+- Agent file locations were taken from each vendor's documentation on
+  2026-12-09. They change; please open an issue when one does.
+
+## Development
+
+```
+npm install
+npm test
+npm run build
+```
+
+MIT licence.
