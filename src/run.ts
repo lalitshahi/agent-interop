@@ -87,6 +87,30 @@ function execute(action: Action, ctx: Ctx): string {
   return describe(action, PAST);
 }
 
+/**
+ * Puts moved files back when a later step of the same fix failed, so a failed
+ * link never leaves an agent without the files it had. Empties `completed`.
+ */
+function rollBack(completed: Done[], ctx: Ctx): boolean {
+  let undone = false;
+  for (const { action } of completed.splice(0).reverse()) {
+    if (action.type !== 'move') continue;
+    try {
+      movePath(abs(ctx, action.to), abs(ctx, action.from));
+      undone = true;
+      // Drop the folder the move created, if it is empty again.
+      try {
+        fs.rmdirSync(path.dirname(abs(ctx, action.to)));
+      } catch {
+        // Not empty, or not ours: leave it.
+      }
+    } catch {
+      // Leave it where it is; the rescan reports the real state.
+    }
+  }
+  return undone;
+}
+
 function exitCode(findings: Finding[]): 0 | 1 | 2 {
   if (findings.some((f) => f.kind === 'conflict' || f.kind === 'error')) return 2;
   return findings.some((f) => f.kind === 'gap') ? 1 : 0;
@@ -107,14 +131,23 @@ export function run(ctx: Ctx, opts: { fix: boolean; dryRun: boolean }): Result {
   // Each unit is scanned right before its actions run, so later units see earlier changes.
   for (const unit of units(ctx)) {
     for (const finding of safeScan(unit, ctx)) {
+      const completed: Done[] = [];
       for (const action of finding.actions) {
         try {
-          done.push({ action, text: execute(action, ctx) });
+          completed.push({ action, text: execute(action, ctx) });
         } catch (err) {
-          failures.push({ ...finding, kind: 'error', status: 'fix failed', detail: (err as Error).message, actions: [] });
+          const undone = rollBack(completed, ctx);
+          failures.push({
+            ...finding,
+            kind: 'error',
+            status: 'fix failed',
+            detail: `${(err as Error).message}${undone ? '; moved files were put back' : ''}`,
+            actions: [],
+          });
           break;
         }
       }
+      done.push(...completed);
     }
   }
   const findings = [...scanAll(ctx), ...failures];

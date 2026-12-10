@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { abs, isDir, lexists, linkState, plural, sameTree } from './fsutil.js';
+import { abs, isDir, lexists, linkState, overlaps, plural, samePlace, sameTree } from './fsutil.js';
 import type { Action, Ctx, Finding, Unit } from './types.js';
 
 export const CANONICAL_SKILLS = '.agents/skills';
@@ -78,6 +78,17 @@ function scanDir(ctx: Ctx, spec: SkillsDir): Finding[] {
       { ...base, kind: 'gap', status: 'missing', detail: `${spec.agent} sees 0 of ${plural(n, 'skill')}`, actions: [link] },
     ];
   }
+  if (state === 'elsewhere') {
+    return [
+      {
+        ...base,
+        kind: 'conflict',
+        status: 'conflict',
+        detail: `links to ${fs.readlinkSync(d)}, not ${CANONICAL_SKILLS}; left alone`,
+        actions: [],
+      },
+    ];
+  }
   if (state === 'broken') {
     if (!canonicalExists) {
       return [{ ...base, kind: 'note', status: 'broken link', detail: `${CANONICAL_SKILLS} does not exist`, actions: [] }];
@@ -112,15 +123,37 @@ function scanDir(ctx: Ctx, spec: SkillsDir): Finding[] {
     ];
   }
 
+  // The two names may already be one folder (for example .agents/skills is a
+  // link to .claude/skills). Then there is nothing to merge and nothing to delete.
+  if (samePlace(d, c)) {
+    return [{ ...base, kind: 'ok', status: 'shared', detail: `same folder as ${CANONICAL_SKILLS}, through a link`, actions: [] }];
+  }
+  if (overlaps(d, c)) {
+    return [{ ...base, kind: 'conflict', status: 'conflict', detail: `overlaps ${CANONICAL_SKILLS} through a link; left alone`, actions: [] }];
+  }
+
   const actions: Action[] = [];
   const conflicts: string[] = [];
+  const crossLinked: string[] = [];
   for (const entry of fs.readdirSync(d).sort()) {
     const from = `${spec.dir}/${entry}`;
     const to = `${CANONICAL_SKILLS}/${entry}`;
     if (!lexists(abs(ctx, to))) actions.push({ type: 'move', from, to });
+    else if (overlaps(abs(ctx, from), abs(ctx, to))) crossLinked.push(entry);
     else if (sameTree(abs(ctx, from), abs(ctx, to))) {
       actions.push({ type: 'remove', path: from, why: `identical copy of ${to}`, recursive: true });
     } else conflicts.push(entry);
+  }
+  if (crossLinked.length > 0) {
+    return [
+      {
+        ...base,
+        kind: 'conflict',
+        status: 'conflict',
+        detail: `linked skill by skill with ${CANONICAL_SKILLS} (${crossLinked.join(', ')}); left alone`,
+        actions: [],
+      },
+    ];
   }
   if (conflicts.length > 0) {
     return [

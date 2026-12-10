@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { applyEdits, modify } from 'jsonc-parser';
-import { abs, deepEqual, lexists, plural } from '../fsutil.js';
+import { abs, deepEqual, lexists, plural, splitBom } from '../fsutil.js';
 import type { Ctx, Finding, Unit } from '../types.js';
 import { compare, findingsFor } from './compare.js';
 import {
@@ -22,6 +22,8 @@ export interface JsonTarget {
   /** Folder whose presence means the repo uses this agent. */
   marker: string;
   managed: string[];
+  /** Keys written on creation that must be reset when a server is rewritten. */
+  transportKeys?: string[];
   render(server: Server): Rendered;
 }
 
@@ -36,6 +38,7 @@ export const CURSOR: JsonTarget = {
   file: '.cursor/mcp.json',
   marker: '.cursor',
   managed: ['command', 'args', 'env', 'url', 'headers'],
+  transportKeys: ['type'],
   render(s) {
     if (s.kind === 'other') return { skip: `type "${s.type ?? 'unknown'}" is not supported` };
     if (strings(s).some(hasDefaultRef)) return { skip: 'uses a ${NAME:-default} value, which Cursor cannot express' };
@@ -63,7 +66,9 @@ export const GEMINI: JsonTarget = {
   },
 };
 
-const FORMAT = { formattingOptions: { insertSpaces: true, tabSize: 2 } };
+const formatFor = (text: string) => ({
+  formattingOptions: { insertSpaces: !/^\t/m.test(text), tabSize: 2, eol: text.includes('\r\n') ? '\r\n' : '\n' },
+});
 
 function scanTarget(ctx: Ctx, target: JsonTarget): Finding[] {
   const source = readSource(ctx);
@@ -72,10 +77,11 @@ function scanTarget(ctx: Ctx, target: JsonTarget): Finding[] {
   const base = { section: 'mcp' as const, path: target.file };
 
   let text = '';
+  let bom = '';
   let existing: Json = {};
   const fileExists = lexists(file);
   if (fileExists) {
-    text = fs.readFileSync(file, 'utf8');
+    ({ bom, body: text } = splitBom(fs.readFileSync(file, 'utf8')));
     if (text.trim() !== '') {
       const { value, error } = parseJsonc(text);
       if (error || !isObject(value) || (value.mcpServers !== undefined && !isObject(value.mcpServers))) {
@@ -98,6 +104,7 @@ function scanTarget(ctx: Ctx, target: JsonTarget): Finding[] {
       const servers = Object.fromEntries(result.add.map((r) => [r.name, { ...r.onCreate, ...r.entry }]));
       next = `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`;
     } else {
+      const FORMAT = formatFor(next);
       for (const r of result.add) {
         next = applyEdits(next, modify(next, ['mcpServers', r.name], { ...r.onCreate, ...r.entry }, FORMAT));
       }
@@ -107,10 +114,16 @@ function scanTarget(ctx: Ctx, target: JsonTarget): Finding[] {
           if (deepEqual(current[key], r.entry[key])) continue;
           next = applyEdits(next, modify(next, ['mcpServers', r.name, key], r.entry[key], FORMAT));
         }
+        // Keys that only make sense for one transport must follow a change of transport.
+        const fixed = r.onCreate ?? {};
+        for (const key of new Set([...Object.keys(fixed), ...(target.transportKeys ?? [])])) {
+          if (deepEqual(current[key], fixed[key])) continue;
+          next = applyEdits(next, modify(next, ['mcpServers', r.name, key], fixed[key], FORMAT));
+        }
       }
     }
   }
-  return findingsFor(result, target, fileExists, existingCount, next);
+  return findingsFor(result, target, fileExists, existingCount, bom + next);
 }
 
 export function jsonTargetUnit(ctx: Ctx, target: JsonTarget): Unit | undefined {

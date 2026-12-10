@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { parse } from 'jsonc-parser';
-import { abs, isFile, lexists, linkState, sameTree } from './fsutil.js';
+import { abs, isFile, lexists, linkState, samePlace, sameTree } from './fsutil.js';
 import type { Action, Ctx, Finding, Unit } from './types.js';
 
 export const CANONICAL_INSTRUCTIONS = 'AGENTS.md';
@@ -67,6 +67,17 @@ function scanFile(ctx: Ctx, spec: InstructionFile): Finding[] {
     }
     return [{ ...base, kind: 'gap', status: 'missing', detail: `${spec.agent} sees no instructions`, actions: [link] }];
   }
+  if (state === 'elsewhere') {
+    return [
+      {
+        ...base,
+        kind: 'conflict',
+        status: 'conflict',
+        detail: `links to ${fs.readlinkSync(f)}, not ${CANONICAL_INSTRUCTIONS}; left alone`,
+        actions: [],
+      },
+    ];
+  }
   if (state === 'broken') {
     if (!canonicalExists) {
       return [{ ...base, kind: 'note', status: 'broken link', detail: `${CANONICAL_INSTRUCTIONS} does not exist`, actions: [] }];
@@ -98,6 +109,10 @@ function scanFile(ctx: Ctx, spec: InstructionFile): Finding[] {
         actions: [{ type: 'move', from: spec.file, to: CANONICAL_INSTRUCTIONS }, link],
       },
     ];
+  }
+  // AGENTS.md may itself be a link to this file. Then both names are one file.
+  if (samePlace(f, a)) {
+    return [{ ...base, kind: 'ok', status: 'shared', detail: `same file as ${CANONICAL_INSTRUCTIONS}, through a link`, actions: [] }];
   }
   if (spec.importLine?.test(read(f))) {
     return [{ ...base, kind: 'ok', status: 'imports AGENTS.md', detail: `${spec.agent} sees the same instructions`, actions: [] }];

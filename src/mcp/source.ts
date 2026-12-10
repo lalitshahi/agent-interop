@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { parse, type ParseError } from 'jsonc-parser';
-import { abs } from '../fsutil.js';
+import { abs, splitBom } from '../fsutil.js';
 import type { Ctx } from '../types.js';
 
 export const SOURCE_FILE = '.mcp.json';
@@ -30,7 +30,7 @@ export const isObject = (v: unknown): v is Json => typeof v === 'object' && v !=
 /** Parses JSON that may contain comments and trailing commas. */
 export function parseJsonc(text: string): { value: unknown; error?: string } {
   const errors: ParseError[] = [];
-  const value = parse(text, errors, { allowTrailingComma: true }) as unknown;
+  const value = parse(splitBom(text).body, errors, { allowTrailingComma: true }) as unknown;
   return errors.length > 0 ? { value, error: 'not valid JSON' } : { value };
 }
 

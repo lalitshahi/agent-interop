@@ -89,6 +89,14 @@ is rewritten from it. Use `--dry-run` first if you are unsure.
 ## Limits
 
 - It checks the folder you run it in. In a monorepo, run it per package.
+- `--dry-run` describes each change against the folder as it is now. In
+  the rare case where two agent folders both need merging, the real run
+  handles the second one after the first and may report a conflict the
+  dry run did not.
+- When a Codex server is rewritten, comments inside that server's table
+  are not kept. Everything outside it is.
+- If `.agents/skills` or `AGENTS.md` is already a link to an agent's own
+  copy, that counts as shared and is left as it is.
 - VS Code reads the same `.mcp.json` behind an experimental setting, so
   its MCP config is reported, not written.
 - A server that uses a reference an agent cannot express (for example

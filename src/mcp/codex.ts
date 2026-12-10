@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { parse, stringify } from 'smol-toml';
-import { abs, deepEqual, lexists, plural } from '../fsutil.js';
+import { abs, deepEqual, lexists, plural, splitBom } from '../fsutil.js';
 import type { Ctx, Finding, Unit } from '../types.js';
 import { compare, findingsFor, type TargetSpec } from './compare.js';
 import { hasRef, isObject, readSource, type Json, type Rendered, type Server } from './source.js';
@@ -98,17 +98,23 @@ function blockRanges(lines: string[], name: string): [number, number][] {
   return ranges;
 }
 
+const eolOf = (text: string): string => (text.includes('\r\n') ? '\r\n' : '\n');
+
 function replaceBlock(text: string, name: string, block: string): string | undefined {
-  const lines = text.split('\n');
+  const eol = eolOf(text);
+  const lines = text.split(/\r?\n/);
   const ranges = blockRanges(lines, name);
   if (ranges.length === 0) return undefined;
   for (const [start, end] of [...ranges].reverse()) lines.splice(start, end - start);
   lines.splice(ranges[0]![0], 0, ...block.split('\n'));
-  return lines.join('\n');
+  return lines.join(eol);
 }
 
-const appendBlock = (text: string, block: string): string =>
-  text.trim() === '' ? `${block}\n` : `${text.trimEnd()}\n\n${block}\n`;
+function appendBlock(text: string, block: string): string {
+  const eol = eolOf(text);
+  const body = block.split('\n').join(eol);
+  return text.trim() === '' ? `${body}${eol}` : `${text.trimEnd()}${eol}${eol}${body}${eol}`;
+}
 
 const without = (doc: Json, names: string[]): Json => {
   const servers = { ...(isObject(doc.mcp_servers) ? doc.mcp_servers : {}) };
@@ -126,7 +132,7 @@ function scanCodex(ctx: Ctx): Finding[] {
   ];
 
   const fileExists = lexists(file);
-  const text = fileExists ? fs.readFileSync(file, 'utf8') : '';
+  const { bom, body: text } = splitBom(fileExists ? fs.readFileSync(file, 'utf8') : '');
   let doc: Json;
   try {
     doc = parse(text) as Json;
@@ -174,7 +180,7 @@ function scanCodex(ctx: Ctx): Finding[] {
       return unreadable('could not edit safely');
     }
   }
-  return findingsFor(result, CODEX, fileExists, existingCount, next);
+  return findingsFor(result, CODEX, fileExists, existingCount, bom + next);
 }
 
 export function codexUnit(ctx: Ctx): Unit | undefined {

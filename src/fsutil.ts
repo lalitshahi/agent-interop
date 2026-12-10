@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Ctx } from './types.js';
 
-export type LinkState = 'missing' | 'linked' | 'broken' | 'real';
+export type LinkState = 'missing' | 'linked' | 'broken' | 'elsewhere' | 'real';
 
 export const abs = (ctx: Ctx, rel: string): string => path.join(ctx.base, ...rel.split('/'));
 
@@ -34,8 +34,9 @@ export function isFile(p: string): boolean {
 /**
  * How `p` relates to `target`.
  * - linked: a symlink or junction that resolves to target
- * - broken: a link that points elsewhere or nowhere, or the small text stub
- *   git leaves when it checks out a symlink without symlink support
+ * - broken: a link that points nowhere, or the small text stub git leaves
+ *   when it checks out a symlink without symlink support
+ * - elsewhere: a working link to something other than target
  * - real: an ordinary file or folder
  */
 export function linkState(p: string, target: string): LinkState {
@@ -46,10 +47,16 @@ export function linkState(p: string, target: string): LinkState {
     return 'missing';
   }
   if (st.isSymbolicLink()) {
+    let real: string;
     try {
-      return fs.realpathSync(p) === fs.realpathSync(target) ? 'linked' : 'broken';
+      real = fs.realpathSync(p);
     } catch {
       return 'broken';
+    }
+    try {
+      return real === fs.realpathSync(target) ? 'linked' : 'elsewhere';
+    } catch {
+      return 'elsewhere';
     }
   }
   if (st.isFile() && st.size > 0 && st.size < 1024) {
@@ -86,8 +93,32 @@ export function makeLink(
   }
 }
 
-/** True when two files, or two folder trees, have identical contents. */
+/** True when both paths resolve to the same place, or one sits inside the other. */
+export function overlaps(a: string, b: string): boolean {
+  try {
+    const ra = fs.realpathSync(a);
+    const rb = fs.realpathSync(b);
+    return ra === rb || ra.startsWith(rb + path.sep) || rb.startsWith(ra + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+export const samePlace = (a: string, b: string): boolean => {
+  try {
+    return fs.realpathSync(a) === fs.realpathSync(b);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * True when two files, or two folder trees, are separate copies with identical
+ * contents and executable bits. Never true for two names of the same thing:
+ * callers delete one side on the strength of this.
+ */
 export function sameTree(a: string, b: string): boolean {
+  if (overlaps(a, b)) return false;
   let sa: fs.Stats;
   let sb: fs.Stats;
   try {
@@ -103,6 +134,7 @@ export function sameTree(a: string, b: string): boolean {
     return ea.every((name) => sameTree(path.join(a, name), path.join(b, name)));
   }
   if (sa.isFile() && sb.isFile()) {
+    if ((sa.mode & 0o111) !== (sb.mode & 0o111)) return false;
     return sa.size === sb.size && fs.readFileSync(a).equals(fs.readFileSync(b));
   }
   return false;
@@ -132,6 +164,11 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   const ka = Object.keys(oa).filter((k) => oa[k] !== undefined);
   const kb = Object.keys(ob).filter((k) => ob[k] !== undefined);
   return ka.length === kb.length && ka.every((k) => deepEqual(oa[k], ob[k]));
+}
+
+/** Splits off a UTF-8 byte-order mark so parsers accept the text and writes can restore it. */
+export function splitBom(text: string): { bom: string; body: string } {
+  return text.startsWith('\uFEFF') ? { bom: '\uFEFF', body: text.slice(1) } : { bom: '', body: text };
 }
 
 export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
