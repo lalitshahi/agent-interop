@@ -90,7 +90,7 @@ describe('a failed link never leaves an agent worse off', () => {
   });
 
   it('GEMINI.md renamed for a link that then fails is put back', () => {
-    const root = repo({ 'GEMINI.md': 'rules' });
+    const root = repo({ 'GEMINI.md': 'rules', '.codex/': '' });
     const before = snapshot(root);
     expect(fix(root, failing).exitCode).toBe(2);
     expect(snapshot(root)).toEqual(before);

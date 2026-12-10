@@ -9,8 +9,18 @@ describe('instructions', () => {
     expect(r.exitCode).toBe(0);
   });
 
-  it('CLAUDE.md alone: fix renames it to AGENTS.md and links back', () => {
-    const root = repo({ 'CLAUDE.md': 'rules' });
+  it('CLAUDE.md alone, no other agent in use: a note, exit 0, fix leaves it', () => {
+    const root = repo({ 'CLAUDE.md': 'rules', '.claude/settings.json': '{}' });
+    const before = snapshot(root);
+    const r = fix(root);
+    expect(at(r, 'CLAUDE.md')[0]).toMatchObject({ kind: 'note', status: 'found' });
+    expect(r.exitCode).toBe(0);
+    expect(snapshot(root)).toEqual(before);
+    expect(kindAt(check(root, { all: true }), 'CLAUDE.md')).toEqual(['gap']);
+  });
+
+  it('CLAUDE.md alone, another agent in use: fix renames it to AGENTS.md and links back', () => {
+    const root = repo({ 'CLAUDE.md': 'rules', '.cursor/': '' });
     expect(at(check(root), 'CLAUDE.md')[0]).toMatchObject({ kind: 'gap', detail: 'only Claude Code reads it' });
     expect(fix(root).exitCode).toBe(0);
     expect(isLink(root, 'CLAUDE.md')).toBe(true);
@@ -51,7 +61,7 @@ describe('instructions', () => {
   });
 
   it('when a file symlink cannot be created, CLAUDE.md is written with an import', () => {
-    const root = repo({ 'CLAUDE.md': 'rules' });
+    const root = repo({ 'CLAUDE.md': 'rules', '.cursor/': '' });
     const r = fix(root, {
       platform: 'win32',
       symlink: () => {

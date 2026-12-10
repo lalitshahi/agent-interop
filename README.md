@@ -60,7 +60,9 @@ plain check usable in CI.
 skills currently live in `.claude/skills`, they are moved to
 `.agents/skills` and linked back.
 
-**Instruction files.** `AGENTS.md` is the one real file. Claude Code reads
+**Instruction files.** `AGENTS.md` is the one real file. A lone `CLAUDE.md`
+is only renamed to `AGENTS.md` when the folder shows another agent in use;
+otherwise it is a note, not a gap. Claude Code reads
 it directly when there is no `CLAUDE.md`. A `CLAUDE.md` that contains a
 line `@AGENTS.md` is treated as linked, so Claude-only notes can stay in
 it. `GEMINI.md` is linked to `AGENTS.md` when the repo uses Gemini CLI.

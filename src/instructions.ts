@@ -16,7 +16,16 @@ interface InstructionFile {
   /** The agent reads AGENTS.md itself when its own file is absent. */
   readsCanonical?: string;
   conflictAdvice: string;
+  /** Paths that show the folder uses this agent. */
+  own: string[];
 }
+
+/** Paths that show some agent is in use, beyond the instruction files themselves. */
+const AGENT_SIGNS = ['.claude', 'CLAUDE.md', '.gemini', 'GEMINI.md', '.cursor', '.codex', '.agents', '.github/skills', '.github/copilot-instructions.md'];
+
+/** True when the folder shows an agent other than the one that owns `spec`. */
+const othersInUse = (ctx: Ctx, spec: InstructionFile): boolean =>
+  ctx.all || AGENT_SIGNS.some((p) => !spec.own.includes(p) && lexists(abs(ctx, p)));
 
 const CLAUDE: InstructionFile = {
   agent: 'Claude Code',
@@ -26,12 +35,14 @@ const CLAUDE: InstructionFile = {
   readsCanonical: 'Claude Code 2.1.277+ reads AGENTS.md itself',
   conflictAdvice:
     'differs from AGENTS.md, so Claude Code ignores AGENTS.md. Merge them, or add a line "@AGENTS.md" to CLAUDE.md',
+  own: ['.claude', 'CLAUDE.md'],
 };
 
 const GEMINI: InstructionFile = {
   agent: 'Gemini CLI',
   file: 'GEMINI.md',
   conflictAdvice: 'differs from AGENTS.md. Merge them by hand',
+  own: ['.gemini', 'GEMINI.md'],
 };
 
 const read = (p: string): string => fs.readFileSync(p, 'utf8');
@@ -99,6 +110,10 @@ function scanFile(ctx: Ctx, spec: InstructionFile): Finding[] {
   if (!canonicalExists) {
     if (lexists(a)) {
       return [{ ...base, kind: 'error', status: 'blocked', detail: `${CANONICAL_INSTRUCTIONS} exists but is not a file`, actions: [] }];
+    }
+    // With no other agent in sight, a lone instruction file is not a problem to fix.
+    if (!othersInUse(ctx, spec)) {
+      return [{ ...base, kind: 'note', status: 'found', detail: `only ${spec.agent} reads it; fine if that is the only agent you use`, actions: [] }];
     }
     return [
       {
